@@ -36,32 +36,74 @@ const COLORS = [
   { name: '흑연', value: '#616161', bg: 'bg-gray-100', text: 'text-gray-700', border: 'border-gray-200' },
 ];
 
+const STORAGE_KEY = 'dday-projects';
+
+const DEFAULT_PROJECTS = [
+  { id: 1, title: '웹사이트 런칭', date: '2025-11-30', color: COLORS[4], description: '메인 페이지 디자인 완료하기' },
+  { id: 2, title: '기획안 마감', date: '2025-11-25', color: COLORS[0], description: '최종 컨펌 필요' },
+  { id: 3, title: '중간 보고', date: '2025-12-05', color: COLORS[3], description: 'PPT 작성' },
+];
+
+const isValidProject = (p) =>
+  p !== null &&
+  typeof p === 'object' &&
+  p.id != null &&
+  typeof p.title === 'string' &&
+  typeof p.date === 'string' &&
+  !Number.isNaN(new Date(p.date).getTime());
+
+// 저장된 데이터를 검증하며 불러오기 (손상된 데이터로 앱이 멈추지 않도록)
+const loadProjects = () => {
+  let saved = null;
+  try {
+    saved = localStorage.getItem(STORAGE_KEY);
+    if (!saved) return DEFAULT_PROJECTS;
+
+    const parsed = JSON.parse(saved);
+    if (!Array.isArray(parsed)) throw new Error('저장된 데이터가 배열이 아닙니다.');
+
+    const valid = parsed.filter(isValidProject).map((p) => ({
+      ...p,
+      description: typeof p.description === 'string' ? p.description : '',
+      color: COLORS.find((c) => c.value === p.color?.value) || COLORS[4],
+    }));
+    if (valid.length !== parsed.length) backupBrokenData(saved);
+    return valid;
+  } catch (error) {
+    console.error('저장된 프로젝트를 불러오지 못했습니다.', error);
+    if (saved) backupBrokenData(saved);
+    return DEFAULT_PROJECTS;
+  }
+};
+
+// 읽지 못한 원본은 덮어쓰기 전에 별도 키로 보존
+const backupBrokenData = (raw) => {
+  try {
+    localStorage.setItem(`${STORAGE_KEY}_backup`, raw);
+  } catch (error) {
+    console.error('손상된 데이터를 백업하지 못했습니다.', error);
+  }
+};
+
 export default function ProjectDDayCalendar() {
   const [view, setView] = useState('calendar'); // 'calendar' or 'list'
   const [currentDate, setCurrentDate] = useState(new Date());
   
   // 초기 데이터를 localStorage에서 불러오거나 기본값 사용
-  const [projects, setProjects] = useState(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('dday-projects');
-      if (saved) {
-        return JSON.parse(saved);
-      }
-    }
-    return [
-      { id: 1, title: '웹사이트 런칭', date: '2025-11-30', color: COLORS[4], description: '메인 페이지 디자인 완료하기' },
-      { id: 2, title: '기획안 마감', date: '2025-11-25', color: COLORS[0], description: '최종 컨펌 필요' },
-      { id: 3, title: '중간 보고', date: '2025-12-05', color: COLORS[3], description: 'PPT 작성' },
-    ];
-  });
+  const [projects, setProjects] = useState(loadProjects);
 
   // projects 상태가 변경될 때마다 localStorage에 저장
   useEffect(() => {
-    localStorage.setItem('dday-projects', JSON.stringify(projects));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(projects));
+    } catch (error) {
+      console.error('프로젝트를 저장하지 못했습니다.', error);
+    }
   }, [projects]);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [newProject, setNewProject] = useState({ title: '', date: '', color: COLORS[4], description: '' });
+  const [formErrors, setFormErrors] = useState({});
 
   // 캘린더 날짜 계산 로직
   const year = currentDate.getFullYear();
@@ -78,9 +120,20 @@ export default function ProjectDDayCalendar() {
   };
 
   const handleAddProject = () => {
-    if (!newProject.title || !newProject.date) return;
-    setProjects([...projects, { ...newProject, id: Date.now() }]);
+    const title = newProject.title.trim();
+    const errors = {};
+    if (!title) errors.title = '프로젝트명을 입력해주세요.';
+    if (!newProject.date) errors.date = '마감일을 선택해주세요.';
+    setFormErrors(errors);
+    if (Object.keys(errors).length > 0) return;
+
+    setProjects([...projects, { ...newProject, title, id: Date.now() }]);
     setNewProject({ title: '', date: '', color: COLORS[4], description: '' });
+    setIsModalOpen(false);
+  };
+
+  const handleCloseModal = () => {
+    setFormErrors({});
     setIsModalOpen(false);
   };
 
@@ -168,7 +221,7 @@ export default function ProjectDDayCalendar() {
             </div>
 
             {/* 날짜 그리드 */}
-            <div className="flex-1 grid grid-cols-7 auto-rows-fr overflow-y-auto">
+            <div className="flex-1 grid grid-cols-7 auto-rows-[minmax(min-content,1fr)] overflow-y-auto">
               {/* 빈 날짜 채우기 */}
               {Array.from({ length: firstDayOfMonth }).map((_, i) => (
                 <div key={`empty-${i}`} className="border-b border-r border-gray-100 bg-gray-50/30" />
@@ -209,7 +262,7 @@ export default function ProjectDDayCalendar() {
           /* 리스트 뷰 */
           <div className="max-w-4xl mx-auto h-full overflow-y-auto pr-2">
             <div className="grid gap-4">
-              {projects
+              {[...projects]
                 .sort((a, b) => getDaysNumber(a.date) - getDaysNumber(b.date))
                 .map((project) => {
                   const daysLeft = getDaysNumber(project.date);
@@ -219,10 +272,9 @@ export default function ProjectDDayCalendar() {
                   return (
                     <div key={project.id} className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 flex items-center justify-between transition-all hover:shadow-md hover:translate-y-[-2px]">
                       <div className="flex items-center space-x-4">
-                         <div className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center shadow-inner ${isUrgent ? 'bg-red-50 text-red-600 border border-red-100' : 'bg-gray-100 text-gray-600'}`}>
-                            <span className="text-xs font-semibold">D-Day</span>
-                            <span className="text-lg font-bold">
-                              {getDDay(project.date).replace('D-', '')}
+                         <div className={`min-w-[3.5rem] h-14 px-1.5 rounded-2xl flex shrink-0 items-center justify-center shadow-inner ${isUrgent ? 'bg-red-50 text-red-600 border border-red-100' : 'bg-gray-100 text-gray-600'}`}>
+                            <span className="text-base font-bold whitespace-nowrap">
+                              {getDDay(project.date)}
                             </span>
                          </div>
                          <div>
@@ -289,8 +341,16 @@ export default function ProjectDDayCalendar() {
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
                   placeholder="예: 웹사이트 리뉴얼"
                   value={newProject.title}
-                  onChange={(e) => setNewProject({ ...newProject, title: e.target.value })}
+                  onChange={(e) => {
+                    setNewProject({ ...newProject, title: e.target.value });
+                    setFormErrors({ ...formErrors, title: undefined });
+                  }}
+                  aria-invalid={Boolean(formErrors.title)}
+                  aria-describedby={formErrors.title ? 'title-error' : undefined}
                 />
+                {formErrors.title && (
+                  <p id="title-error" role="alert" className="mt-1 text-sm text-red-600">{formErrors.title}</p>
+                )}
               </div>
               
               <div>
@@ -299,8 +359,16 @@ export default function ProjectDDayCalendar() {
                   type="date"
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
                   value={newProject.date}
-                  onChange={(e) => setNewProject({ ...newProject, date: e.target.value })}
+                  onChange={(e) => {
+                    setNewProject({ ...newProject, date: e.target.value });
+                    setFormErrors({ ...formErrors, date: undefined });
+                  }}
+                  aria-invalid={Boolean(formErrors.date)}
+                  aria-describedby={formErrors.date ? 'date-error' : undefined}
                 />
+                {formErrors.date && (
+                  <p id="date-error" role="alert" className="mt-1 text-sm text-red-600">{formErrors.date}</p>
+                )}
               </div>
 
               <div>
@@ -332,7 +400,7 @@ export default function ProjectDDayCalendar() {
 
             <div className="flex space-x-3 mt-8">
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={handleCloseModal}
                 className="flex-1 px-4 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 font-medium transition-colors"
               >
                 취소
